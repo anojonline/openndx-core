@@ -24,8 +24,8 @@ reviews:
     # restarts them.
     auto_pause_after_reviewed_commits: 2
   path_filters:
-    # Written by `go test ./internal/oe/federator -run TestFederateQueryGolden -update`.
-    - "!internal/oe/federator/testdata/golden/**"
+    # Written by `go test ./internal/oe/query -run TestAnswerGolden -update`.
+    - "!internal/oe/query/testdata/golden/**"
     # Written by `go test ./internal/pdp/decision -run TestDecide -update`.
     - "!internal/pdp/decision/testdata/decide.golden.json"
   path_instructions:
