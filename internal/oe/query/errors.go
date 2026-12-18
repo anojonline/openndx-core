@@ -32,6 +32,8 @@ func policyErrorResponse(err error) graphql.Response {
 			"code":          errors.CodePDPNotAllowed,
 			"expiredFields": expired.Fields,
 		})
+	case stderrors.Is(err, policy.ErrNoConsentFields):
+		return errorResponseWithCode("Invalid PDP response: consent required but no fields specified", errors.CodePDPError)
 	case stderrors.Is(err, policy.ErrNoDecision):
 		return errorResponseWithCode("No response from authorization service", errors.CodePDPNoResponse)
 	default:
@@ -49,9 +51,6 @@ func consentErrorResponse(err error) graphql.Response {
 		return errorResponseWithCode("Data Owner ID argument is missing or invalid", errors.CodeMissingEntityIdentifier)
 	case stderrors.Is(err, operation.ErrAmbiguousIdentifier):
 		return errorResponseWithCode("Conflicting Data Owner ID values in query", errors.CodeAmbiguousEntityIdentifier)
-	case stderrors.Is(err, consent.ErrNoFields):
-		// The policy decision required consent without naming the fields.
-		return errorResponseWithCode("Invalid PDP response: consent required but no fields specified", errors.CodePDPError)
 	case stderrors.Is(err, consent.ErrNoResponse):
 		return errorResponseWithCode("Failed to get response from CE", errors.CodeCENoResponse)
 	default:

@@ -73,7 +73,26 @@ func TestService_Decide(t *testing.T) {
 		decision, _, err := decide(t, client)
 
 		require.NoError(t, err)
-		assert.Equal(t, Decision{ConsentRequired: true, ConsentRequiredFields: photo}, decision)
+		assert.Equal(t, Decision{ConsentRequiredFields: photo}, decision)
+		assert.True(t, decision.ConsentRequired())
+	})
+
+	t.Run("rejects a consent requirement without fields", func(t *testing.T) {
+		client := &fakeClient{resp: &PdpResponse{AppAuthorized: true, AppRequiresOwnerConsent: true}}
+
+		_, auditor, err := decide(t, client)
+
+		assert.ErrorIs(t, err, ErrNoConsentFields)
+		assert.Equal(t, 1, auditor.calls)
+	})
+
+	t.Run("requires no consent when the PDP requires none", func(t *testing.T) {
+		client := &fakeClient{resp: &PdpResponse{AppAuthorized: true, ConsentRequiredFields: photo}}
+
+		decision, _, err := decide(t, client)
+
+		require.NoError(t, err)
+		assert.False(t, decision.ConsentRequired())
 	})
 
 	t.Run("denies the fields the application may not read", func(t *testing.T) {

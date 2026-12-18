@@ -144,18 +144,6 @@ func TestService_Obtain(t *testing.T) {
 		assert.Zero(t, auditor.calls)
 	})
 
-	t.Run("rejects a request without fields once the owner is known", func(t *testing.T) {
-		client := &fakeClient{}
-		s, _ := newService(t, client)
-		query := &fakeQuery{values: map[string]string{"nic": "FL-1"}}
-
-		_, err := s.Obtain(context.Background(), "app-1", query, nil)
-
-		assert.ErrorIs(t, err, ErrNoFields)
-		assert.Equal(t, []string{"nic"}, query.asked, "the owner ID is read before the fields are checked")
-		assert.Zero(t, client.calls)
-	})
-
 	t.Run("returns the client's error and audits it", func(t *testing.T) {
 		unavailable := errors.New("failed to create consent, status code: 500")
 		s, auditor := newService(t, &fakeClient{err: unavailable})

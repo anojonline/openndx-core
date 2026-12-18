@@ -9,8 +9,13 @@ import (
 	"log/slog"
 )
 
-// ErrNoDecision reports that the PDP answered without a decision.
-var ErrNoDecision = errors.New("no response from the policy decision point")
+var (
+	// ErrNoDecision reports that the PDP answered without a decision.
+	ErrNoDecision = errors.New("no response from the policy decision point")
+	// ErrNoConsentFields reports a PDP decision that requires consent without
+	// naming the fields that need it.
+	ErrNoConsentFields = errors.New("the policy decision point required consent but named no fields")
+)
 
 // DeniedError reports that the application may not read Fields.
 type DeniedError struct {
@@ -28,10 +33,15 @@ func (e *ExpiredError) Error() string { return "access expired" }
 
 // Decision is the decision on fields an application may read.
 type Decision struct {
-	// ConsentRequired reports that the fields may be read only with the data
-	// owner's consent to ConsentRequiredFields.
-	ConsentRequired       bool
+	// ConsentRequiredFields are the fields the application may read only with
+	// the data owner's consent.
 	ConsentRequiredFields []ConsentRequiredField
+}
+
+// ConsentRequired reports whether the fields may be read only with the data
+// owner's consent to ConsentRequiredFields.
+func (d Decision) ConsentRequired() bool {
+	return len(d.ConsentRequiredFields) > 0
 }
 
 // Client asks the PDP for a decision. *PdpClient is one.
@@ -62,7 +72,8 @@ func NewService(client Client, auditor Auditor) *Service {
 // Decide asks the PDP whether appID may read fields. It returns a *DeniedError
 // when the application may not read some of them, an *ExpiredError when its
 // access to some has expired, ErrNoDecision when the PDP answers without a
-// decision, and the client's error when the PDP can't be asked.
+// decision, ErrNoConsentFields when the PDP requires consent without naming
+// the fields, and the client's error when the PDP can't be asked.
 func (s *Service) Decide(ctx context.Context, appID string, fields []RequiredField) (Decision, error) {
 	request := &PdpRequest{
 		AppId:          appID,
@@ -97,10 +108,16 @@ func (s *Service) Decide(ctx context.Context, appID string, fields []RequiredFie
 		return Decision{}, &ExpiredError{Fields: response.ExpiredFields}
 	}
 
-	return Decision{
-		ConsentRequired:       response.AppRequiresOwnerConsent,
-		ConsentRequiredFields: response.ConsentRequiredFields,
-	}, nil
+	if !response.AppRequiresOwnerConsent {
+		return Decision{}, nil
+	}
+	// Without the fields there is nothing to ask the data owner about, so the
+	// query is rejected rather than served without consent.
+	if len(response.ConsentRequiredFields) == 0 {
+		slog.ErrorContext(ctx, "PDP requires consent but names no fields")
+		return Decision{}, ErrNoConsentFields
+	}
+	return Decision{ConsentRequiredFields: response.ConsentRequiredFields}, nil
 }
 
 // AllowAll is the policy when no PDP is configured: it allows every field and

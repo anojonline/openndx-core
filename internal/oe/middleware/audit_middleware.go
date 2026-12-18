@@ -6,7 +6,6 @@ package middleware
 import (
 	"context"
 
-	"github.com/google/uuid"
 	"github.com/openndx/openndx/internal/audit"
 	"github.com/openndx/openndx/internal/monitoring"
 	"github.com/openndx/openndx/internal/oe/consent"
@@ -57,23 +56,13 @@ func (a *Auditor) logEvent(ctx context.Context, record audit.Record) {
 // This limit prevents audit logs from becoming too large when there are many errors
 const maxAuditErrorsToLog = 3
 
-// withTraceID returns ctx and its trace ID, generating one when ctx has none.
-// query.Service sets the trace ID before the first event, so the events of a
-// query share it.
-func withTraceID(ctx context.Context) (context.Context, string) {
-	traceID := monitoring.GetTraceIDFromContext(ctx)
-	if traceID == "" {
-		traceID = uuid.New().String()
-		ctx = monitoring.WithTraceID(ctx, traceID)
-	}
-	return ctx, traceID
-}
-
 // RequestReceived logs a DATA_REQUEST event for a consumer query entering the orchestration engine.
 // The query text is not recorded: its arguments can identify a citizen. The later
 // POLICY_CHECK and PROVIDER_FETCH events record which fields were asked for.
 func (a *Auditor) RequestReceived(ctx context.Context, appID, _ string) {
-	ctx, traceID := withTraceID(ctx)
+	// query.Service starts the trace before the first event, so the events of a
+	// query share its trace ID. An event without one is written without it.
+	traceID := monitoring.GetTraceIDFromContext(ctx)
 
 	// The consumer application is the actor; there is no target for the entry point
 	a.logEvent(ctx, audit.Record{
@@ -213,7 +202,7 @@ func (a *Auditor) ProviderFetch(ctx context.Context, fetch federator.ProviderFet
 // logServiceEvent logs an event in which the orchestration engine (the configured actor)
 // calls the service targetID.
 func (a *Auditor) logServiceEvent(ctx context.Context, eventType, targetID string, requestMetadata, responseMetadata map[string]interface{}, status audit.Status) {
-	ctx, traceID := withTraceID(ctx)
+	traceID := monitoring.GetTraceIDFromContext(ctx)
 
 	meta := make(map[string]interface{})
 	if len(requestMetadata) > 0 {

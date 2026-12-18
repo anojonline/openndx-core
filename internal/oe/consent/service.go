@@ -12,8 +12,6 @@ import (
 var (
 	// ErrNotConfigured reports that consent is required but no Consent Engine is configured.
 	ErrNotConfigured = errors.New("consent is required but no consent engine is configured")
-	// ErrNoFields reports a request for consent to no fields.
-	ErrNoFields = errors.New("no fields to ask consent for")
 	// ErrNoResponse reports that the Consent Engine answered without a consent.
 	ErrNoResponse = errors.New("no response from the consent engine")
 )
@@ -79,9 +77,8 @@ func NewService(client Client, ownerIDArgName string, auditor Auditor) (*Service
 // here, so a query that needs no consent may be keyed by any argument.
 //
 // It returns query's error when the owner ID is missing or conflicting,
-// ErrNoFields when fields is empty, ErrNoResponse when the Consent Engine
-// answers without a consent, and the client's error when the Consent Engine
-// can't be asked.
+// ErrNoResponse when the Consent Engine answers without a consent, and the
+// client's error when the Consent Engine can't be asked.
 func (s *Service) Obtain(ctx context.Context, appID string, query Query, fields []ConsentField) (Outcome, error) {
 	ownerID, err := query.DataOwnerID(s.ownerIDArgName)
 	if err != nil {
@@ -93,10 +90,6 @@ func (s *Service) Obtain(ctx context.Context, appID string, query Query, fields 
 	slog.InfoContext(ctx, "Consent required for fields",
 		"fieldsCount", len(fields),
 		"fields", fields)
-	if len(fields) == 0 {
-		slog.ErrorContext(ctx, "Consent required but no fields specified")
-		return Outcome{}, ErrNoFields
-	}
 
 	typeRealTime := TypeRealtime
 	request := &CreateConsentRequest{

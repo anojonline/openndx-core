@@ -59,16 +59,20 @@ func TestAuditor_RequestReceived(t *testing.T) {
 	}
 }
 
-func TestAuditor_GeneratesMissingTraceID(t *testing.T) {
+func TestAuditor_WritesNoTraceIDWithoutOne(t *testing.T) {
 	sink := &audit.CaptureSink{}
 	auditor := NewAuditor(sink, "SERVICE", "orchestration-engine")
 
 	auditor.RequestReceived(context.Background(), "app-1", "query { a }")
 	auditor.PolicyCheck(context.Background(), "app-1", &policy.PdpRequest{AppId: "app-1"}, &policy.PdpResponse{AppAuthorized: true}, nil)
 
-	for _, event := range sink.Records() {
-		if event.TraceID == "" {
-			t.Errorf("Expected a generated trace ID on the %s event", event.EventType)
+	records := sink.Records()
+	if len(records) != 2 {
+		t.Fatalf("Expected 2 events, got %d", len(records))
+	}
+	for _, event := range records {
+		if event.TraceID != "" {
+			t.Errorf("Expected no trace ID on the %s event, got %q", event.EventType, event.TraceID)
 		}
 	}
 }

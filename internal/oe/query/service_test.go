@@ -138,6 +138,21 @@ func (c *stubConsent) Obtain(_ context.Context, appID string, query consent.Quer
 	return c.outcome, c.err
 }
 
+// stubFederator is a Federator whose plans read nothing and that records
+// whether a plan was executed.
+type stubFederator struct {
+	executed bool
+}
+
+func (f *stubFederator) Prepare(context.Context, graphql.Request) (*federator.Plan, *graphql.Response) {
+	return &federator.Plan{}, nil
+}
+
+func (f *stubFederator) Execute(context.Context, string, *federator.Plan) graphql.Response {
+	f.executed = true
+	return graphql.Response{Data: map[string]interface{}{}}
+}
+
 // recordingAuditor is an Auditor that records the trace ID of each query received.
 type recordingAuditor struct {
 	traceIDs []string
@@ -165,7 +180,7 @@ func newConsentService(t *testing.T, client consent.Client) *consent.Service {
 }
 
 // newService returns a Service with f, p and c that records nothing.
-func newService(t *testing.T, f *federator.Federator, p Policy, c Consent) *Service {
+func newService(t *testing.T, f Federator, p Policy, c Consent) *Service {
 	t.Helper()
 	s, err := NewService(f, p, c, nil)
 	require.NoError(t, err)
@@ -207,7 +222,7 @@ func TestNewService(t *testing.T) {
 	f := newFederator(t, fakeRegistry{}, staticSchema(personSchemaSDL))
 
 	for name, tc := range map[string]struct {
-		federator *federator.Federator
+		federator Federator
 		policy    Policy
 		consent   Consent
 		want      string
@@ -529,7 +544,7 @@ func TestAnswer_ValidatesAgainstSchema(t *testing.T) {
 // policy and consent steps can reject a query.
 func TestAnswer_ErrorResponses(t *testing.T) {
 	fields := []policy.ConsentRequiredField{{SchemaID: "identity-registry-schema", FieldName: "person.fullName"}}
-	consentRequired := policy.Decision{ConsentRequired: true, ConsentRequiredFields: fields}
+	consentRequired := policy.Decision{ConsentRequiredFields: fields}
 	portal := "https://consent.example/consents/consent-1"
 
 	tests := []struct {
@@ -562,6 +577,12 @@ func TestAnswer_ErrorResponses(t *testing.T) {
 			code:    errors.CodePDPNoResponse,
 		},
 		{
+			name:    "consent required without fields",
+			policy:  &stubPolicy{err: policy.ErrNoConsentFields},
+			message: "Invalid PDP response: consent required but no fields specified",
+			code:    errors.CodePDPError,
+		},
+		{
 			name:    "policy request failed",
 			policy:  &stubPolicy{err: stderrors.New("PDP request failed, status code: 500, response: pdp unavailable")},
 			message: "Authorization check failed: PDP request failed, status code: 500, response: pdp unavailable",
@@ -587,13 +608,6 @@ func TestAnswer_ErrorResponses(t *testing.T) {
 			consent: &stubConsent{err: operation.ErrAmbiguousIdentifier},
 			message: "Conflicting Data Owner ID values in query",
 			code:    errors.CodeAmbiguousEntityIdentifier,
-		},
-		{
-			name:    "consent required without fields",
-			policy:  &stubPolicy{decision: policy.Decision{ConsentRequired: true}},
-			consent: &stubConsent{err: consent.ErrNoFields},
-			message: "Invalid PDP response: consent required but no fields specified",
-			code:    errors.CodePDPError,
 		},
 		{
 			name:    "no consent response",
@@ -631,9 +645,8 @@ func TestAnswer_ErrorResponses(t *testing.T) {
 			if tt.consent == nil {
 				tt.consent = &stubConsent{}
 			}
-			identityRegistry := &fakeProvider{}
-			s := newService(t, newFederator(t, fakeRegistry{"identity-registry-schema": identityRegistry}, staticSchema(personSchemaSDL)),
-				tt.policy, tt.consent)
+			f := &stubFederator{}
+			s := newService(t, f, tt.policy, tt.consent)
 
 			resp := s.Answer(context.Background(), &auth.ConsumerAssertion{ApplicationID: "app-123"},
 				graphql.Request{Query: `query { personInfo(nic: "123") { fullName } }`})
@@ -644,8 +657,8 @@ func TestAnswer_ErrorResponses(t *testing.T) {
 			}
 			assert.Nil(t, resp.Data)
 			assert.Equal(t, []interface{}{map[string]interface{}{"message": tt.message, "extensions": extensions}}, resp.Errors)
-			assert.Equal(t, tt.policy.decision.ConsentRequired, tt.consent.called, "consent is asked only when the decision requires it")
-			assert.Empty(t, identityRegistry.got, "a rejected query must not reach a provider")
+			assert.Equal(t, tt.policy.decision.ConsentRequired(), tt.consent.called, "consent is asked only when the decision requires it")
+			assert.False(t, f.executed, "a rejected query must not be executed")
 		})
 	}
 }
@@ -676,7 +689,7 @@ func TestAnswer_Consent(t *testing.T) {
 	t.Run("asks the query's data owner to consent to the decision's fields", func(t *testing.T) {
 		displayName := "Full name"
 		organization := policy.OwnerType("organization")
-		p := &stubPolicy{decision: policy.Decision{ConsentRequired: true, ConsentRequiredFields: []policy.ConsentRequiredField{
+		p := &stubPolicy{decision: policy.Decision{ConsentRequiredFields: []policy.ConsentRequiredField{
 			{FieldName: "person.fullName", SchemaID: "identity-registry-schema", DisplayName: &displayName},
 			{FieldName: "person.photo", SchemaID: "identity-registry-schema", Owner: &organization},
 		}}}

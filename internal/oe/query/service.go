@@ -24,6 +24,15 @@ import (
 	"github.com/openndx/openndx/internal/oe/policy"
 )
 
+// Federator prepares queries and runs their plans. *federator.Federator is one.
+type Federator interface {
+	// Prepare plans request, or returns the error response for a query it
+	// can't plan.
+	Prepare(ctx context.Context, request graphql.Request) (*federator.Plan, *graphql.Response)
+	// Execute runs plan for appID and merges the providers' responses.
+	Execute(ctx context.Context, appID string, plan *federator.Plan) graphql.Response
+}
+
 // Policy decides whether an application may read provider fields.
 // *policy.Service asks the PDP; policy.AllowAll stands in when there is none.
 type Policy interface {
@@ -44,7 +53,7 @@ type Auditor interface {
 
 // Service answers consumer queries. Build one with NewService.
 type Service struct {
-	federator *federator.Federator
+	federator Federator
 	policy    Policy
 	consent   Consent
 	auditor   Auditor
@@ -53,7 +62,7 @@ type Service struct {
 // NewService returns a Service that prepares and executes queries with f,
 // decides access with p and obtains consent with c. Each of them audits its own
 // calls; auditor records the queries received, and a nil auditor records nothing.
-func NewService(f *federator.Federator, p Policy, c Consent, auditor Auditor) (*Service, error) {
+func NewService(f Federator, p Policy, c Consent, auditor Auditor) (*Service, error) {
 	switch {
 	case f == nil:
 		return nil, errors.New("fatal configuration error: a federator is required")
@@ -74,7 +83,7 @@ func NewService(f *federator.Federator, p Policy, c Consent, auditor Auditor) (*
 // the data. A query rejected at any step gets an error response.
 func (s *Service) Answer(ctx context.Context, consumer *auth.ConsumerAssertion, request graphql.Request) graphql.Response {
 	// Every audit event and outbound request for the query carries one trace ID.
-	// monitoring.TraceIDMiddleware normally sets it.
+	// No middleware sets it, so Answer starts it unless ctx already has one.
 	if monitoring.GetTraceIDFromContext(ctx) == "" {
 		ctx = monitoring.WithTraceID(ctx, uuid.New().String())
 	}
@@ -92,7 +101,7 @@ func (s *Service) Answer(ctx context.Context, consumer *auth.ConsumerAssertion, 
 		return policyErrorResponse(err)
 	}
 
-	if decision.ConsentRequired {
+	if decision.ConsentRequired() {
 		outcome, err := s.consent.Obtain(ctx, appID, plan.Operation(), consentFields(decision.ConsentRequiredFields))
 		if err != nil {
 			return consentErrorResponse(err)
